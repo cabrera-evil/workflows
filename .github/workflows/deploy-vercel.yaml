@@ -7,6 +7,10 @@ on:
         type: string
         description: "Deployment environment (e.g. production, preview)"
         required: true
+      pre_build_command:
+        type: string
+        description: "Optional shell command to run before the build (e.g. a code generation step)"
+        default: ""
     secrets:
       VERCEL_TOKEN:
         description: The Vercel token
@@ -43,13 +47,19 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v7.0.0
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Pre-build command
+        if: ${{ inputs.pre_build_command != '' }}
+        env:
+          PRE_BUILD_COMMAND: ${{ inputs.pre_build_command }}
+        run: bash -c "$PRE_BUILD_COMMAND"
 
       - name: Build Project
         run: pnpm build
