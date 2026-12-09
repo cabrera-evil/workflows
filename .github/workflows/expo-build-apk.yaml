@@ -17,7 +17,7 @@ on:
         description: Node.js version
         required: false
         type: string
-        default: "24"
+        default: 26
       java_version:
         description: Java version
         required: false
