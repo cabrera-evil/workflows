@@ -1,0 +1,87 @@
+name: Node setup
+description: >-
+  Install Node.js and the project's dependencies with whichever package manager its lockfile
+  names (pnpm, npm or yarn; pnpm when there is none). Outputs the commands to use afterwards.
+
+inputs:
+  node-version:
+    description: Node.js version
+    required: false
+    default: "26"
+  working-directory:
+    description: Directory holding package.json and the lockfile
+    required: false
+    default: .
+  ignore-scripts:
+    description: Skip package lifecycle scripts during install
+    required: false
+    default: "true"
+  cache:
+    description: Cache the package manager store (needs a lockfile)
+    required: false
+    default: "false"
+  registry-url:
+    description: npm registry to authenticate against with NODE_AUTH_TOKEN
+    required: false
+    default: ""
+
+outputs:
+  pm:
+    description: pnpm, npm or yarn
+    value: ${{ steps.detect.outputs.pm }}
+  exec:
+    description: Prefix that runs a binary from the project's dependencies
+    value: ${{ steps.detect.outputs.exec }}
+  dlx:
+    description: Prefix that runs a package without adding it to the project
+    value: ${{ steps.detect.outputs.dlx }}
+
+runs:
+  using: composite
+  steps:
+    - name: Detect package manager
+      id: detect
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        if [ -f pnpm-lock.yaml ]; then pm=pnpm
+        elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then pm=npm
+        elif [ -f yarn.lock ]; then pm=yarn
+        else pm=pnpm
+        fi
+        case "$pm" in
+          pnpm) exec="pnpm"; dlx="pnpm dlx" ;;
+          npm) exec="npx --no-install"; dlx="npx --yes" ;;
+          yarn) exec="yarn"; dlx="npx --yes" ;;
+        esac
+        { echo "pm=$pm"; echo "exec=$exec"; echo "dlx=$dlx"; } >> "$GITHUB_OUTPUT"
+
+    - name: Setup pnpm
+      if: ${{ steps.detect.outputs.pm == 'pnpm' }}
+      uses: pnpm/action-setup@v6.1.0
+      with:
+        run_install: false
+        package_json_file: ${{ inputs.working-directory }}/package.json
+
+    - name: Install Node.js
+      uses: actions/setup-node@v7.0.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        registry-url: ${{ inputs.registry-url }}
+        cache: ${{ inputs.cache == 'true' && steps.detect.outputs.pm || '' }}
+        cache-dependency-path: ${{ inputs.cache == 'true' && format('{0}/{1}', inputs.working-directory, steps.detect.outputs.pm == 'pnpm' && 'pnpm-lock.yaml' || steps.detect.outputs.pm == 'npm' && 'package-lock.json' || 'yarn.lock') || '' }}
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PM: ${{ steps.detect.outputs.pm }}
+        IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+      run: |
+        flags=()
+        [ "$IGNORE_SCRIPTS" = "true" ] && flags+=(--ignore-scripts)
+        if [ "$PM" = "npm" ]; then
+          npm ci "${flags[@]}"
+        else
+          "$PM" install --frozen-lockfile "${flags[@]}"
+        fi

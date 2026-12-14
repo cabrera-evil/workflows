@@ -90,20 +90,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.0
-        with:
-          run_install: false
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
+      - name: Set up Node
+        id: node
+        uses: cabrera-evil/workflows/.github/actions/node-setup@master
         with:
           node-version: ${{ inputs.node_version }}
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          ignore-scripts: "false"
+          cache: "true"
 
       - name: Write app .env
         env:
@@ -115,7 +108,7 @@ jobs:
 
       - name: Generate Android native project
         if: ${{ inputs.prebuild && !hashFiles('android/gradlew') }}
-        run: pnpm expo prebuild --platform android --non-interactive --no-install
+        run: ${{ steps.node.outputs.exec }} expo prebuild --platform android --non-interactive --no-install
 
       - name: Setup Java
         uses: actions/setup-java@v6.0.1

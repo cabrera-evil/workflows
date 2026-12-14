@@ -11,6 +11,18 @@ on:
         type: string
         description: "Optional shell command to run before the build (e.g. a code generation step)"
         default: ""
+      working_directory:
+        type: string
+        description: "Directory holding package.json"
+        default: .
+      node_version:
+        type: string
+        description: "Node.js version"
+        default: "26"
+      build_command:
+        type: string
+        description: "Build command; auto runs the build script with the detected package manager, empty skips the build"
+        default: auto
     secrets:
       VERCEL_TOKEN:
         description: The Vercel token
@@ -33,6 +45,9 @@ jobs:
   deploy:
     name: ${{ inputs.environment }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
     outputs:
       status: ${{ job.status }}
       url: ${{ steps.deployment.outputs.url }}
@@ -41,19 +56,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.0
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
+      - name: Set up Node
+        id: node
+        uses: cabrera-evil/workflows/.github/actions/node-setup@master
         with:
-          node-version: 26
+          node-version: ${{ inputs.node_version }}
+          working-directory: ${{ inputs.working_directory }}
 
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Pre-build command
         if: ${{ inputs.pre_build_command != '' }}
@@ -61,8 +72,14 @@ jobs:
           PRE_BUILD_COMMAND: ${{ inputs.pre_build_command }}
         run: bash -c "$PRE_BUILD_COMMAND"
 
-      - name: Build Project
-        run: pnpm build
+      - name: Build
+        if: ${{ inputs.build_command != '' }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build_command }}
+          PM: ${{ steps.node.outputs.pm }}
+        run: |
+          [ "$BUILD_COMMAND" = "auto" ] && BUILD_COMMAND="$PM run build"
+          bash -ec "$BUILD_COMMAND"
 
       - name: Deploy to Vercel
         id: deployment

@@ -26,6 +26,14 @@ on:
         type: string
         description: "Infisical secret path containing DATABASE_URL"
         default: "/"
+      working_directory:
+        type: string
+        description: "Directory holding package.json"
+        default: .
+      node_version:
+        type: string
+        description: "Node.js version"
+        default: "26"
     secrets:
       DATABASE_URL:
         description: "Database connection string (not needed when Infisical is used)"
@@ -45,6 +53,9 @@ jobs:
     name: Deploy (${{ inputs.environment }})
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -81,33 +92,29 @@ jobs:
           echo "::add-mask::$DB_URL"
           echo "DATABASE_URL=$DB_URL" >> "$GITHUB_ENV"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.0
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
+      - name: Set up Node
+        id: node
+        uses: cabrera-evil/workflows/.github/actions/node-setup@master
         with:
-          node-version: 26
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+          node-version: ${{ inputs.node_version }}
+          working-directory: ${{ inputs.working_directory }}
 
       - name: Generate Prisma Client
-        run: pnpm prisma generate
+        run: ${{ steps.node.outputs.exec }} prisma generate
 
       - name: Check migration status
         id: migration-status
-        run: pnpm prisma migrate status
+        run: ${{ steps.node.outputs.exec }} prisma migrate status
         continue-on-error: true
 
       - name: Execute migration
         if: steps.migration-status.outcome == 'failure'
-        run: pnpm prisma migrate deploy
+        run: ${{ steps.node.outputs.exec }} prisma migrate deploy
 
       - name: Verify migration
         if: steps.migration-status.outcome == 'failure'
-        run: pnpm prisma migrate status
+        run: ${{ steps.node.outputs.exec }} prisma migrate status
 
       - name: Seeding Database
         if: ${{ inputs.seed && steps.migration-status.outcome == 'failure' }}
-        run: pnpm prisma db seed
+        run: ${{ steps.node.outputs.exec }} prisma db seed

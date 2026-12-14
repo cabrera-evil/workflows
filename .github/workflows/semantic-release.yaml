@@ -13,6 +13,18 @@ on:
         required: false
         type: string
         default: release-artifacts
+      working_directory:
+        type: string
+        description: "Directory holding package.json"
+        default: .
+      node_version:
+        type: string
+        description: "Node.js version"
+        default: "26"
+      build_command:
+        type: string
+        description: "Build command; auto runs the build script with the detected package manager, empty skips the build"
+        default: auto
     secrets:
       NPM_TOKEN:
         description: "NPM token for publishing packages"
@@ -30,24 +42,29 @@ jobs:
     env:
       HUSKY: 0
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.0
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
+      - name: Set up Node
+        id: node
+        uses: cabrera-evil/workflows/.github/actions/node-setup@master
         with:
-          node-version: 26
+          node-version: ${{ inputs.node_version }}
+          working-directory: ${{ inputs.working_directory }}
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Build package
-        run: pnpm build
+      - name: Build
+        if: ${{ inputs.build_command != '' }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build_command }}
+          PM: ${{ steps.node.outputs.pm }}
+        run: |
+          [ "$BUILD_COMMAND" = "auto" ] && BUILD_COMMAND="$PM run build"
+          bash -ec "$BUILD_COMMAND"
 
       - name: Download artifact
         if: ${{ inputs.artifact_name != '' }}
@@ -57,7 +74,7 @@ jobs:
           path: ${{ inputs.artifact_path }}
 
       - name: Publish release
-        run: pnpm dlx semantic-release
+        run: ${{ steps.node.outputs.dlx }} semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -11,6 +11,14 @@ on:
         type: boolean
         description: "Whether to report the results to GitHub Code Scanning"
         default: false
+      working_directory:
+        type: string
+        description: "Directory holding package.json"
+        default: .
+      node_version:
+        type: string
+        description: "Node.js version"
+        default: "26"
     secrets:
       SNYK_TOKEN:
         required: true
@@ -30,16 +38,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.0
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
+      - name: Set up Node
+        id: node
+        uses: cabrera-evil/workflows/.github/actions/node-setup@master
         with:
-          node-version: 26
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+          node-version: ${{ inputs.node_version }}
+          working-directory: ${{ inputs.working_directory }}
 
       - name: Run Snyk to check for vulnerabilities
         uses: snyk/actions/node@v1.0.0
