@@ -5,8 +5,20 @@ on:
     inputs:
       ref:
         type: string
-        description: "The branch to deploy"
-        required: true
+        description: "Git ref being deployed (defaults to github.ref)"
+        default: ""
+      production_branches:
+        type: string
+        description: "Space-separated branches that deploy to production; others are preview"
+        default: "master main"
+      namespace:
+        type: string
+        description: "Namespace (default: repository name without its last -suffix)"
+        default: ""
+      release_name:
+        type: string
+        description: "Release name (default: last -suffix of the repository name)"
+        default: ""
     outputs:
       environment:
         description: "Deployment environment (e.g. production, preview)"
@@ -33,14 +45,18 @@ jobs:
     steps:
       - name: Set environment and metadata
         id: set_environment
+        env:
+          REF: ${{ inputs.ref || github.ref }}
+          PRODUCTION_BRANCHES: ${{ inputs.production_branches }}
+          NAMESPACE: ${{ inputs.namespace }}
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
           # Set deployment environment based on branch
-          case "${{ inputs.ref }}" in
-            refs/heads/master|refs/heads/main)
-              echo "environment=production" >> $GITHUB_OUTPUT ;;
-            *)
-              echo "environment=preview" >> $GITHUB_OUTPUT ;;
-          esac
+          environment=preview
+          for branch in $PRODUCTION_BRANCHES; do
+            [[ "$REF" == "refs/heads/$branch" ]] && environment=production
+          done
+          echo "environment=$environment" >> $GITHUB_OUTPUT
 
           # Get short SHA
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
@@ -52,5 +68,5 @@ jobs:
 
           # Extract namespace and release_name from repo name
           REPO="${{ github.event.repository.name }}"  # ej: portfolio-api
-          echo "namespace=${REPO%-*}" >> $GITHUB_OUTPUT
-          echo "release_name=${REPO##*-}" >> $GITHUB_OUTPUT
+          echo "namespace=${NAMESPACE:-${REPO%-*}}" >> $GITHUB_OUTPUT
+          echo "release_name=${RELEASE_NAME:-${REPO##*-}}" >> $GITHUB_OUTPUT

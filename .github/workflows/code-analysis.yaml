@@ -5,8 +5,7 @@ on:
     inputs:
       default_branch:
         type: string
-        required: true
-        description: "Default branch of the repository"
+        description: "Default branch of the repository (default: the repository's own)"
       push_before_sha:
         type: string
       push_base_sha:
@@ -33,7 +32,7 @@ jobs:
         uses: GitGuardian/ggshield/actions/secret@v1.55.0
         env:
           GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
-          GITHUB_PUSH_BEFORE_SHA: ${{ inputs.push_before_sha }}
-          GITHUB_PUSH_BASE_SHA: ${{ inputs.push_base_sha }}
-          GITHUB_PULL_BASE_SHA: ${{ inputs.pull_base_sha }}
-          GITHUB_DEFAULT_BRANCH: ${{ inputs.default_branch }}
+          GITHUB_PUSH_BEFORE_SHA: ${{ inputs.push_before_sha || github.event.before }}
+          GITHUB_PUSH_BASE_SHA: ${{ inputs.push_base_sha || github.event.base }}
+          GITHUB_PULL_BASE_SHA: ${{ inputs.pull_base_sha || github.event.pull_request.base.sha }}
+          GITHUB_DEFAULT_BRANCH: ${{ inputs.default_branch || github.event.repository.default_branch }}

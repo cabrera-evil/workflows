@@ -1,24 +1,58 @@
-name: Publish to Dockerhub
+name: Publish Docker image
 
 on:
   workflow_call:
     inputs:
       label:
         type: string
-        required: true
-        description: "Image name without tag and owner (e.g., my-api)"
+        description: "Image name without registry and owner (default: repository name)"
+        default: ""
+      image:
+        type: string
+        description: "Full image name; overrides registry, owner and label"
+        default: ""
+      registry:
+        type: string
+        description: "Registry host, e.g. ghcr.io (default: Docker Hub)"
+        default: ""
+      context:
+        type: string
+        description: "Build context (default: the git ref being built)"
+        default: ""
+      dockerfile:
+        type: string
+        description: "Dockerfile path (default: Dockerfile in the context)"
+        default: ""
+      target:
+        type: string
+        description: "Build stage to stop at"
+        default: ""
+      platforms:
+        type: string
+        description: "Comma-separated target platforms"
+        default: linux/amd64,linux/arm64
+      push:
+        type: boolean
+        description: "Push the image; false only builds it"
+        default: true
       build_args:
         type: string
         required: false
         default: ""
         description: "Newline-separated KEY=VALUE Docker build args. Public values only (e.g. NEXT_PUBLIC_*): build args are stored in the image layers."
     secrets:
+      REGISTRY_USERNAME:
+        description: Login for a registry other than Docker Hub
+        required: false
+      REGISTRY_PASSWORD:
+        description: Password or token for REGISTRY_USERNAME
+        required: false
       DOCKER_USERNAME:
-        description: Docker Hub username
-        required: true
+        description: Docker Hub username (used only when registry is empty)
+        required: false
       DOCKER_PASSWORD:
-        description: Docker Hub password or token
-        required: true
+        description: Docker Hub password or token (used only when registry is empty)
+        required: false
 
 jobs:
   publish:
@@ -37,17 +71,29 @@ jobs:
         with:
           version: latest
 
-      - name: Login to Docker Hub
+      - name: Login to registry
+        if: ${{ inputs.push }}
         uses: docker/login-action@v4.6.0
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME || (inputs.registry == '' && secrets.DOCKER_USERNAME) || (inputs.registry == 'ghcr.io' && github.actor) || '' }}
+          password: ${{ secrets.REGISTRY_PASSWORD || (inputs.registry == '' && secrets.DOCKER_PASSWORD) || (inputs.registry == 'ghcr.io' && secrets.GITHUB_TOKEN) || '' }}
+
+      - name: Resolve image name
+        id: image
+        env:
+          IMAGE: ${{ inputs.image }}
+          REGISTRY: ${{ inputs.registry }}
+          OWNER: ${{ inputs.registry == '' && secrets.DOCKER_USERNAME || github.repository_owner }}
+          LABEL: ${{ inputs.label || github.event.repository.name }}
+        run: |
+          echo "name=${IMAGE:-${REGISTRY:+$REGISTRY/}$OWNER/$LABEL}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare Docker Metadata
         uses: docker/metadata-action@v6.2.0
         id: meta
         with:
-          images: ${{ secrets.DOCKER_USERNAME }}/${{ inputs.label }}
+          images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=latest,enable=${{ endsWith(github.ref, github.event.repository.default_branch) }}
             type=ref,event=branch
@@ -58,10 +104,13 @@ jobs:
         id: publish
         uses: docker/build-push-action@v7.4.0
         with:
-          push: true
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          target: ${{ inputs.target }}
+          push: ${{ inputs.push }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: ${{ inputs.build_args }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ inputs.platforms }}

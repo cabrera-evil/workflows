@@ -39,10 +39,10 @@ on:
         type: string
         default: ""
       artifact-name:
-        description: Published binary filename
+        description: Published binary filename to verify; empty only checks that the publish directory has files
         required: false
         type: string
-        default: ped-challenge-01.exe
+        default: ""
       tag-name:
         description: Tag name (for example v1.2.3)
         required: false
@@ -111,7 +111,8 @@ jobs:
           if [[ -z "${publish_dir}" ]]; then
             publish_dir="bin/publish/${{ inputs.runtime }}"
           fi
-          publish_file="${publish_dir}/${{ inputs.artifact-name }}"
+          publish_file=""
+          [[ -n "${{ inputs.artifact-name }}" ]] && publish_file="${publish_dir}/${{ inputs.artifact-name }}"
 
           {
             echo "resolved-version=${resolved_version}"
@@ -155,7 +156,9 @@ jobs:
         run: |
           set -euo pipefail
           file_path="${{ steps.meta.outputs.publish-file }}"
-          if [[ ! -f "${file_path}" ]]; then
+          if [[ -z "${file_path}" ]]; then
+            [[ -n "$(ls -A "${{ steps.meta.outputs.publish-dir }}")" ]] || { echo "Nothing was published" >&2; exit 1; }
+          elif [[ ! -f "${file_path}" ]]; then
             echo "Expected artifact not found: ${file_path}" >&2
             exit 1
           fi

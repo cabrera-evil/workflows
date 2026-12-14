@@ -25,7 +25,7 @@ on:
         default: "/"
     secrets:
       DOKPLOY_WEBHOOK:
-        description: The Vercel token
+        description: Dokploy webhook URL (not needed when Infisical is used)
         required: false
       TS_OAUTH_CLIENT_ID:
         description: "Tailscale OAuth client ID"
