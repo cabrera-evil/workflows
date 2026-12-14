@@ -91,6 +91,12 @@ Every input below is optional; see each workflow's `inputs:` for the full list.
 Node workflows are `deps-analysis`, `prisma-migrate`, `deploy-vercel`, `semantic-release`, `publish-npm` and
 `expo-build-apk`. Pushing to `ghcr.io` needs `permissions: packages: write` in the calling job.
 
+## Pipeline secrets
+
+Scan, build and release workflows read plain GitHub secrets. To manage them in Infisical, add a
+[GitHub Secret Sync](https://infisical.com/docs/integrations/secret-syncs/github) from a pipeline folder
+(e.g. `/ci`) to the repository. No workflow change is needed.
+
 ## Deploying through Infisical PAM
 
 `deploy-helm.yaml` and `deploy-k8s.yaml` use the `KUBECONFIG` secret by default. Pass `pam_account` to run `kubectl` and Helm
@@ -101,9 +107,20 @@ inside an Infisical PAM session instead; pass it from a variable to switch witho
       pam_account: ${{ vars.PAM_ACCOUNT }} # e.g. infra/k3s-deploy; empty = KUBECONFIG
 ```
 
-It needs the `PAM_CLIENT_ID` and `PAM_CLIENT_SECRET` secrets, the `INFISICAL_DOMAIN` and Tailscale settings,
-`permissions: id-token: write` for keyless Tailscale login, and an existing namespace. There is no automatic
-fallback to `KUBECONFIG` when Infisical is unreachable.
+The login is keyless: set the `INFISICAL_DOMAIN` and `INFISICAL_IDENTITY_ID` variables, the Tailscale settings and
+`permissions: id-token: write` in the calling job. `PAM_CLIENT_ID` and `PAM_CLIENT_SECRET` are only a fallback for
+Universal Auth. The namespace must exist, and there is no automatic fallback to `KUBECONFIG` when Infisical is
+unreachable.
+
+## Reading secrets from Infisical
+
+`deploy-helm`, `deploy-k8s`, `deploy-dokploy`, `prisma-migrate` and `notify-status-discord` read Infisical when the
+`INFISICAL_PROJECT_SLUG` variable is set (override with the `infisical` input).
+`infisical_path` is the folder that workflow reads. Set the `INFISICAL_ENV` variable (or the `infisical_env` input)
+when the environment slug differs from the deployment environment. Reading Infisical also joins the tailnet when
+`TS_CLIENT_ID` is set. Keep pipeline-only secrets in their own folder, since a deploy injects every secret of its
+path into the app. Non-secret Helm values belong in a file in the repository (`values_file`); `deploy-helm` then
+ignores the `HELM_VALUES` secret while Infisical is on.
 
 # Composite actions
 

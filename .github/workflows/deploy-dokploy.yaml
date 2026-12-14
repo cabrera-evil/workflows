@@ -18,11 +18,15 @@ on:
       infisical:
         type: boolean
         description: "Fetch secrets from Infisical (config from INFISICAL_* variables, keyless OIDC by default)"
-        default: false
+        default: ${{ vars.INFISICAL_PROJECT_SLUG != '' }}
+      infisical_env:
+        type: string
+        description: "Infisical environment slug (defaults to the INFISICAL_ENV variable, then the environment input)"
+        default: ""
       infisical_path:
         type: string
         description: "Infisical secret path containing DOKPLOY_WEBHOOK"
-        default: "/"
+        default: /ci
     secrets:
       DOKPLOY_WEBHOOK:
         description: Dokploy webhook URL (not needed when Infisical is used)
@@ -53,7 +57,7 @@ jobs:
         uses: actions/checkout@v7.0.1
 
       - name: Join tailnet
-        if: ${{ inputs.tailscale }}
+        if: ${{ inputs.tailscale || (inputs.infisical && vars.TS_CLIENT_ID != '') }}
         uses: cabrera-evil/workflows/.github/actions/tailscale@master
         with:
           client-id: ${{ secrets.TS_OAUTH_CLIENT_ID || vars.TS_CLIENT_ID }}
@@ -71,7 +75,7 @@ jobs:
           identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
           client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
           client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-          env: ${{ inputs.environment }}
+          env: ${{ inputs.infisical_env || vars.INFISICAL_ENV || inputs.environment }}
           path: ${{ inputs.infisical_path }}
           secret-name: DOKPLOY_WEBHOOK
 
@@ -80,4 +84,4 @@ jobs:
           SECRET_WEBHOOK: ${{ secrets.DOKPLOY_WEBHOOK }}
         run: |
           # With Infisical the webhook arrives as the masked DOKPLOY_WEBHOOK variable.
-          curl -X 'POST' "${SECRET_WEBHOOK:-$DOKPLOY_WEBHOOK}"
+          curl -X 'POST' "${DOKPLOY_WEBHOOK:-$SECRET_WEBHOOK}"

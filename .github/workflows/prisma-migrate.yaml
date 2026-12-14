@@ -21,11 +21,15 @@ on:
       infisical:
         type: boolean
         description: "Fetch DATABASE_URL from Infisical instead of the DATABASE_URL secret (requires Tailscale for a private instance)"
-        default: false
+        default: ${{ vars.INFISICAL_PROJECT_SLUG != '' }}
+      infisical_env:
+        type: string
+        description: "Infisical environment slug (defaults to the INFISICAL_ENV variable, then the environment input)"
+        default: ""
       infisical_path:
         type: string
         description: "Infisical secret path containing DATABASE_URL"
-        default: "/"
+        default: /ci
       working_directory:
         type: string
         description: "Directory holding package.json"
@@ -61,7 +65,7 @@ jobs:
         uses: actions/checkout@v7.0.1
 
       - name: Join tailnet
-        if: ${{ inputs.tailscale }}
+        if: ${{ inputs.tailscale || (inputs.infisical && vars.TS_CLIENT_ID != '') }}
         uses: cabrera-evil/workflows/.github/actions/tailscale@master
         with:
           client-id: ${{ secrets.TS_OAUTH_CLIENT_ID || vars.TS_CLIENT_ID }}
@@ -79,7 +83,7 @@ jobs:
           identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
           client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
           client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-          env: ${{ inputs.environment }}
+          env: ${{ inputs.infisical_env || vars.INFISICAL_ENV || inputs.environment }}
           path: ${{ inputs.infisical_path }}
           secret-name: DATABASE_URL
 

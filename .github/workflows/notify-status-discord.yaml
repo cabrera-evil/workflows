@@ -28,11 +28,15 @@ on:
       infisical:
         type: boolean
         description: "Fetch secrets from Infisical (config from INFISICAL_* variables, keyless OIDC by default)"
-        default: false
+        default: ${{ vars.INFISICAL_PROJECT_SLUG != '' }}
+      infisical_env:
+        type: string
+        description: "Infisical environment slug (defaults to the INFISICAL_ENV variable, then the environment input)"
+        default: ""
       infisical_path:
         type: string
         description: "Infisical secret path containing DISCORD_WEBHOOK"
-        default: "/"
+        default: /ci
     secrets:
       DISCORD_WEBHOOK:
         description: "Discord webhook URL (not needed when Infisical is used)"
@@ -53,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Join tailnet
-        if: ${{ inputs.tailscale }}
+        if: ${{ inputs.tailscale || (inputs.infisical && vars.TS_CLIENT_ID != '') }}
         uses: cabrera-evil/workflows/.github/actions/tailscale@master
         with:
           client-id: ${{ secrets.TS_OAUTH_CLIENT_ID || vars.TS_CLIENT_ID }}
@@ -71,7 +75,7 @@ jobs:
           identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
           client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
           client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-          env: ${{ inputs.environment }}
+          env: ${{ inputs.infisical_env || vars.INFISICAL_ENV || inputs.environment }}
           path: ${{ inputs.infisical_path }}
           secret-name: DISCORD_WEBHOOK
 
@@ -121,7 +125,7 @@ jobs:
       - name: Notify Discord
         uses: cabrera-evil/discord-notify-action@v1.0.2
         with:
-          webhook_url: ${{ secrets.DISCORD_WEBHOOK || env.DISCORD_WEBHOOK }}
+          webhook_url: ${{ env.DISCORD_WEBHOOK || secrets.DISCORD_WEBHOOK }}
           title: ${{ steps.meta.outputs.title }}
           description: ${{ steps.meta.outputs.description }}
           color: ${{ steps.meta.outputs.color }}
