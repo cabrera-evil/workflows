@@ -38,6 +38,42 @@ on:
         type: string
         description: "Infisical secret path (defaults to /<release_name>)"
         default: ""
+      pam_account:
+        type: string
+        description: "Infisical PAM Kubernetes account (e.g. infra/k3s-deploy). When set, kubectl and Helm run inside a PAM session instead of using KUBECONFIG, the tailnet is joined, and the namespace must already exist"
+        default: ""
+      chart_repo_name:
+        type: string
+        description: "Name under which chart_repo_url is added"
+        default: cabrera-evil
+      chart_repo_url:
+        type: string
+        description: "Helm repository to add; empty for a local or oci:// chart"
+        default: https://cabrera-evil.github.io/charts/
+      chart_version:
+        type: string
+        description: "Chart version (default: latest)"
+        default: ""
+      values_file:
+        type: string
+        description: "Values file from the repository, applied before HELM_VALUES"
+        default: ""
+      namespace_suffix:
+        type: boolean
+        description: "Deploy to <namespace>-<environment>; false uses namespace as is"
+        default: true
+      image_tag_key:
+        type: string
+        description: "Value that receives the image tag; empty sets none"
+        default: image.tag
+      extra_args:
+        type: string
+        description: "Extra helm arguments, one per line"
+        default: ""
+      timeout:
+        type: string
+        description: "How long to wait for each workload to roll out"
+        default: 10m
     outputs:
       status:
         description: "The status of the deployment"
@@ -47,11 +83,17 @@ on:
         value: ${{ jobs.deploy.outputs.url }}
     secrets:
       KUBECONFIG:
-        required: true
-        description: "Base64-encoded kubeconfig file"
+        required: false
+        description: "Base64-encoded kubeconfig file (required unless pam_account is set)"
+      PAM_CLIENT_ID:
+        required: false
+        description: "Universal Auth client ID of the machine identity allowed to use pam_account"
+      PAM_CLIENT_SECRET:
+        required: false
+        description: "Universal Auth client secret for PAM_CLIENT_ID"
       HELM_VALUES:
         required: false
-        description: "Base64-encoded Helm values.yaml file (non-secret values when Infisical is used)"
+        description: "Base64-encoded Helm values.yaml file, optional (non-secret values when Infisical is used)"
       TS_OAUTH_CLIENT_ID:
         description: "Tailscale OAuth client ID"
         required: false
@@ -69,13 +111,17 @@ jobs:
     outputs:
       status: ${{ job.status }}
       url: ${{ steps.check.outputs.url }}
+    env:
+      PAM_ACCOUNT: ${{ inputs.pam_account }}
+      RELEASE_NAME: ${{ inputs.release_name }}
+      NAMESPACE: ${{ inputs.namespace_suffix && format('{0}-{1}', inputs.namespace, inputs.environment) || inputs.namespace }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
       - name: Join tailnet
-        if: ${{ inputs.tailscale }}
+        if: ${{ inputs.tailscale || inputs.pam_account != '' }}
         uses: cabrera-evil/workflows/.github/actions/tailscale@master
         with:
           client-id: ${{ secrets.TS_OAUTH_CLIENT_ID || vars.TS_CLIENT_ID }}
@@ -109,63 +155,92 @@ jobs:
       - name: Prepare Kubeconfig and Helm values
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG }}" | base64 -d > ~/.kube/config
-          echo "${{ secrets.HELM_VALUES }}" | base64 -d > values.yaml
-          chmod 600 ~/.kube/config
+          if [ -z "$PAM_ACCOUNT" ]; then
+            [ -n "${{ secrets.KUBECONFIG != '' && 'set' || '' }}" ] || { echo "::error::Pass the KUBECONFIG secret or the pam_account input"; exit 1; }
+            echo "${{ secrets.KUBECONFIG }}" | base64 -d > ~/.kube/config
+            chmod 600 ~/.kube/config
+          fi
+          echo "${{ secrets.HELM_VALUES }}" | base64 -d > .helm-values.yaml
+
+      # Cluster steps use `shell: kube-shell {0}`: a plain bash, or the same script inside a PAM session.
+      - name: Set up cluster shell
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/kube-shell" <<'EOF'
+          #!/usr/bin/env bash
+          if [ -n "${PAM_ACCOUNT:-}" ]; then
+            exec infisical pam access "$PAM_ACCOUNT" --domain "$PAM_DOMAIN" -- bash -e "$1"
+          fi
+          exec bash -e "$1"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/kube-shell"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Install Infisical CLI
+        if: ${{ inputs.pam_account != '' }}
+        run: npm install --global @infisical/cli@0.45.21
 
       - name: Set up Helm
         uses: azure/setup-helm@v5.0.1
 
       - name: Add Helm Repo
+        if: ${{ inputs.chart_repo_url != '' }}
+        env:
+          REPO_NAME: ${{ inputs.chart_repo_name }}
+          REPO_URL: ${{ inputs.chart_repo_url }}
         run: |
-          helm repo add cabrera-evil https://cabrera-evil.github.io/charts/
+          helm repo add "$REPO_NAME" "$REPO_URL"
           helm repo update
 
       - name: Deploy with Helm
         id: deployment
+        shell: kube-shell {0}
+        env:
+          CHART: ${{ inputs.chart }}
+          CHART_VERSION: ${{ inputs.chart_version }}
+          VALUES_FILE: ${{ inputs.values_file }}
+          IMAGE_TAG_KEY: ${{ inputs.image_tag_key }}
+          IMAGE_TAG: ${{ inputs.short_sha && format('sha-{0}', inputs.short_sha) || 'latest' }}
+          EXTRA_ARGS: ${{ inputs.extra_args }}
+          PAM_DOMAIN: ${{ vars.INFISICAL_DOMAIN }}
+          INFISICAL_AUTH_METHOD: ${{ inputs.pam_account != '' && 'universal-auth' || '' }}
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_ID: ${{ secrets.PAM_CLIENT_ID }}
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET: ${{ secrets.PAM_CLIENT_SECRET }}
         run: |
-          IMAGE_TAG="${{ inputs.short_sha && format('sha-{0}', inputs.short_sha) || 'latest' }}"
-          helm upgrade --install ${{ inputs.release_name }} \
-            ${{ inputs.chart }} \
-            --namespace "${{ inputs.namespace }}-${{ inputs.environment }}" \
-            --create-namespace \
-            --values values.yaml \
-            ${{ inputs.infisical && '--values infisical-values.yaml' || '' }} \
-            --set image.tag=$IMAGE_TAG \
+          args=(upgrade --install "$RELEASE_NAME" "$CHART" --namespace "$NAMESPACE")
+          [ -z "$PAM_ACCOUNT" ] && args+=(--create-namespace)
+          [ -n "$CHART_VERSION" ] && args+=(--version "$CHART_VERSION")
+          [ -n "$VALUES_FILE" ] && args+=(--values "$VALUES_FILE")
+          args+=(--values .helm-values.yaml)
+          [ -f infisical-values.yaml ] && args+=(--values infisical-values.yaml)
+          [ -n "$IMAGE_TAG_KEY" ] && args+=(--set "$IMAGE_TAG_KEY=$IMAGE_TAG")
+          while IFS= read -r arg; do [ -n "$arg" ] && args+=("$arg"); done <<< "$EXTRA_ARGS"
+          helm "${args[@]}"
 
       - name: Check Deployment Status
         id: check
+        shell: kube-shell {0}
+        env:
+          TIMEOUT: ${{ inputs.timeout }}
+          PAM_DOMAIN: ${{ vars.INFISICAL_DOMAIN }}
+          INFISICAL_AUTH_METHOD: ${{ inputs.pam_account != '' && 'universal-auth' || '' }}
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_ID: ${{ secrets.PAM_CLIENT_ID }}
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET: ${{ secrets.PAM_CLIENT_SECRET }}
         run: |
-          RELEASE_NAME="${{ inputs.release_name }}"
-          NAMESPACE="${{ inputs.namespace }}-${{ inputs.environment }}"
+          selector="app.kubernetes.io/instance=$RELEASE_NAME"
+          workloads=$(kubectl get deploy,statefulset,daemonset -n "$NAMESPACE" -l "$selector" -o name)
+          [ -n "$workloads" ] || echo "::notice::Release '$RELEASE_NAME' has no labelled workloads to wait for"
+          for workload in $workloads; do
+            kubectl rollout status "$workload" -n "$NAMESPACE" --timeout="$TIMEOUT"
+          done
 
-          echo "Identifying Kubernetes deployment associated with Helm release '${RELEASE_NAME}' in namespace '${NAMESPACE}'..."
-          DEPLOYMENT=$(kubectl get deploy -n "$NAMESPACE" \
-            -l "app.kubernetes.io/instance=$RELEASE_NAME" \
-            -o jsonpath="{.items[0].metadata.name}")
-
-          if [ -z "$DEPLOYMENT" ]; then
-            echo "Error: No matching deployment found for Helm release '${RELEASE_NAME}' in namespace '${NAMESPACE}'."
-            exit 1
-          fi
-
-          echo "Deployment '${DEPLOYMENT}' identified. Monitoring rollout status..."
-          kubectl rollout status deployment/"$DEPLOYMENT" -n "$NAMESPACE" --timeout=10m
-
-          echo "Checking for associated Ingress resource..."
-          INGRESS=$(kubectl get ingress -n "$NAMESPACE" \
-            -l "app.kubernetes.io/instance=$RELEASE_NAME" \
-            -o jsonpath="{.items[0].metadata.name}")
-
-          if [ -n "$INGRESS" ]; then
-            echo "Ingress resource '${INGRESS}' found. Extracting URL..."
-
-            HOST=$(kubectl get ingress "$INGRESS" -n "$NAMESPACE" -o jsonpath="{.spec.rules[0].host}")
-            PATH=$(kubectl get ingress "$INGRESS" -n "$NAMESPACE" -o jsonpath="{.spec.rules[0].http.paths[0].path}")
-            [[ -z "$PATH" ]] && PATH="/"
-
-            # Save to GitHub outputs
-            echo "url=https://$HOST$PATH" >> $GITHUB_OUTPUT
+          # [*] rather than [0]: a release without an Ingress must not fail the job
+          host=$(kubectl get ingress -n "$NAMESPACE" -l "$selector" -o jsonpath="{.items[*].spec.rules[0].host}")
+          host=${host%% *}
+          if [ -n "$host" ]; then
+            url_path=$(kubectl get ingress -n "$NAMESPACE" -l "$selector" -o jsonpath="{.items[*].spec.rules[0].http.paths[0].path}")
+            url_path=${url_path%% *}
+            echo "url=https://$host${url_path:-/}" >> "$GITHUB_OUTPUT"
           else
-            echo "No Ingress resource found for Helm release '${RELEASE_NAME}'."
+            echo "No Ingress found for release '$RELEASE_NAME'."
           fi

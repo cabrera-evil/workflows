@@ -38,13 +38,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
 
 jobs:
   analyze:
-    uses: cabrera-evil/workflows/.github/workflows/code-analysis.yaml@main
-    with:
-      node-version: 20
+    uses: cabrera-evil/workflows/.github/workflows/code-analysis.yaml@master
+    secrets: inherit
 ```
 
 > Replace `code-analysis.yaml` with the workflow you want to use.
@@ -64,7 +63,7 @@ jobs:
 | `deps-analysis.yaml`         | Analyze dependencies using tools like `npm audit`, `osv-scanner`   |
 | `notify-status-discord.yaml` | Send job status notifications to Discord via webhook               |
 | `prisma-migrate.yaml`        | Run Prisma database migrations                                     |
-| `publish-docker.yaml`        | Build and push Docker images to Docker Hub or GitHub Packages      |
+| `publish-docker.yaml`        | Build and push Docker images to Docker Hub or any registry         |
 | `publish-npm.yaml`           | Publish JavaScript packages to NPM registry                        |
 | `register-deployment.yaml`   | Register a deployment in GitHub to be tracked in UI/metrics        |
 | `semantic-release.yaml`      | Automate versioning and changelog generation with semantic-release |
@@ -73,6 +72,39 @@ jobs:
 
 > Each workflow is self-documented via `inputs:` and `secrets:` in the YAML header.
 
+## Common overrides
+
+Every input below is optional; see each workflow's `inputs:` for the full list.
+
+| Need                                   | Workflow                  | Inputs                                                                  |
+| -------------------------------------- | ------------------------- | ----------------------------------------------------------------------- |
+| npm or yarn instead of pnpm            | Node workflows            | none, detected from the lockfile                                        |
+| App in a subfolder, other Node version | Node workflows            | `working_directory`, `node_version`                                     |
+| Other build command, or no build       | Vercel, npm, release      | `build_command` (empty skips it)                                        |
+| Another registry, one platform         | `publish-docker.yaml`     | `registry`, `image`, `platforms`, `dockerfile`, `context`, `target`     |
+| Build without pushing                  | `publish-docker.yaml`     | `push: false`                                                           |
+| Your own chart                         | `deploy-helm.yaml`        | `chart`, `chart_repo_url` (empty for local/OCI), `values_file`          |
+| Exact namespace, other image value     | `deploy-helm.yaml`        | `namespace_suffix: false`, `image_tag_key`, `extra_args`, `timeout`     |
+| Manifests elsewhere, with or without kustomize | `deploy-k8s.yaml` | `manifests_path`, `image`                                               |
+| Other branch or naming conventions     | `set-environment.yaml`    | `production_branches`, `namespace`, `release_name`                      |
+
+Node workflows are `deps-analysis`, `prisma-migrate`, `deploy-vercel`, `semantic-release`, `publish-npm` and
+`expo-build-apk`. Pushing to `ghcr.io` needs `permissions: packages: write` in the calling job.
+
+## Deploying through Infisical PAM
+
+`deploy-helm.yaml` and `deploy-k8s.yaml` use the `KUBECONFIG` secret by default. Pass `pam_account` to run `kubectl` and Helm
+inside an Infisical PAM session instead; pass it from a variable to switch without editing the workflow:
+
+```yaml
+    with:
+      pam_account: ${{ vars.PAM_ACCOUNT }} # e.g. infra/k3s-deploy; empty = KUBECONFIG
+```
+
+It needs the `PAM_CLIENT_ID` and `PAM_CLIENT_SECRET` secrets, the `INFISICAL_DOMAIN` and Tailscale settings,
+`permissions: id-token: write` for keyless Tailscale login, and an existing namespace. There is no automatic
+fallback to `KUBECONFIG` when Infisical is unreachable.
+
 # Composite actions
 
 Each does one thing and is used by the deploy/migrate/notify workflows (`tailscale: true`, `infisical: true`).
@@ -80,6 +112,7 @@ Composite actions cannot read `vars` or `secrets`, so the workflows pass them in
 
 | Action                          | Responsibility                                                              |
 | ------------------------------- | --------------------------------------------------------------------------- |
+| `.github/actions/node-setup`    | Set up Node and install with pnpm, npm or yarn, detected from the lockfile |
 | `.github/actions/tailscale`     | Join the tailnet as an ephemeral node (keyless OIDC; OAuth/authkey fallback) |
 | `.github/actions/infisical`     | Fetch secrets as masked env vars, or as a dotenv file (OIDC; Universal Auth fallback) |
 | `.github/actions/secrets-convert` | Turn the Infisical dotenv file into Helm values or a Kubernetes Secret (`convert.py`, tested by `test_convert.py`) |

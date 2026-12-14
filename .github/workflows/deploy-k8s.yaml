@@ -11,8 +11,16 @@ on:
         type: string
       docker_image:
         type: string
-        required: true
-        description: "Image name without tag and owner (e.g., my-api)"
+        description: "Image name without tag and owner (default: repository name)"
+        default: ""
+      image:
+        type: string
+        description: "Full image name in the manifests (default: <DOCKER_USERNAME>/<docker_image>); set it for other registries"
+        default: ""
+      manifests_path:
+        type: string
+        description: "Directory with the manifests; uses kustomize when it has a kustomization file"
+        default: k8s
       tailscale:
         type: boolean
         description: "Join the tailnet first (config from TS_* variables, keyless OIDC by default)"
@@ -33,12 +41,22 @@ on:
         type: string
         description: "Name of the Secret generated from Infisical (defaults to <docker_image>-secret)"
         default: ""
+      pam_account:
+        type: string
+        description: "Infisical PAM Kubernetes account (e.g. infra/k3s-deploy). When set, kubectl runs inside a PAM session instead of using KUBECONFIG, the tailnet is joined, and the namespace must already exist"
+        default: ""
     secrets:
       KUBECONFIG:
-        description: Base64-encoded kubeconfig file
-        required: true
+        description: Base64-encoded kubeconfig file (required unless pam_account is set)
+        required: false
+      PAM_CLIENT_ID:
+        required: false
+        description: "Universal Auth client ID of the machine identity allowed to use pam_account"
+      PAM_CLIENT_SECRET:
+        required: false
+        description: "Universal Auth client secret for PAM_CLIENT_ID"
       K8S_SECRET:
-        description: Base64-encoded Kubernetes secret YAML (not needed when Infisical is used)
+        description: Base64-encoded Kubernetes secret YAML, optional
         required: false
       TS_OAUTH_CLIENT_ID:
         description: "Tailscale OAuth client ID"
@@ -54,13 +72,16 @@ jobs:
   deploy:
     name: ${{ inputs.environment }}
     runs-on: ubuntu-latest
+    env:
+      PAM_ACCOUNT: ${{ inputs.pam_account }}
+      NAME: ${{ inputs.docker_image || github.event.repository.name }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
       - name: Join tailnet
-        if: ${{ inputs.tailscale }}
+        if: ${{ inputs.tailscale || inputs.pam_account != '' }}
         uses: cabrera-evil/workflows/.github/actions/tailscale@master
         with:
           client-id: ${{ secrets.TS_OAUTH_CLIENT_ID || vars.TS_CLIENT_ID }}
@@ -79,22 +100,43 @@ jobs:
           client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
           client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
           env: ${{ inputs.environment }}
-          path: ${{ inputs.infisical_path || format('/{0}', inputs.docker_image) }}
+          path: ${{ inputs.infisical_path || format('/{0}', inputs.docker_image || github.event.repository.name) }}
           export: file
-          file: k8s/.infisical.env
+          file: ${{ inputs.manifests_path }}/.infisical.env
 
       - name: Set up kubeconfig
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG }}" | base64 -d > ~/.kube/config
+          if [ -z "$PAM_ACCOUNT" ]; then
+            [ -n "${{ secrets.KUBECONFIG != '' && 'set' || '' }}" ] || { echo "::error::Pass the KUBECONFIG secret or the pam_account input"; exit 1; }
+            echo "${{ secrets.KUBECONFIG }}" | base64 -d > ~/.kube/config
+          fi
+
+      # Cluster steps use `shell: kube-shell {0}`: a plain bash, or the same script inside a PAM session.
+      - name: Set up cluster shell
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/kube-shell" <<'EOF'
+          #!/usr/bin/env bash
+          if [ -n "${PAM_ACCOUNT:-}" ]; then
+            exec infisical pam access "$PAM_ACCOUNT" --domain "$PAM_DOMAIN" -- bash -e "$1"
+          fi
+          exec bash -e "$1"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/kube-shell"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Install Infisical CLI
+        if: ${{ inputs.pam_account != '' }}
+        run: npm install --global @infisical/cli@0.45.21
 
       - name: Secret manifest from K8S_SECRET
         if: ${{ !inputs.infisical }}
-        working-directory: k8s
+        working-directory: ${{ inputs.manifests_path }}
         env:
           K8S_SECRET: ${{ secrets.K8S_SECRET }}
         run: |
-          [ -n "$K8S_SECRET" ] || { echo "::error::K8S_SECRET is required when Infisical is not used"; exit 1; }
+          [ -n "$K8S_SECRET" ] || { echo "No K8S_SECRET given; applying the manifests without it"; exit 0; }
           echo "$K8S_SECRET" | base64 -d > secret.yaml
 
       - name: Secret manifest from Infisical
@@ -102,22 +144,39 @@ jobs:
         uses: cabrera-evil/workflows/.github/actions/secrets-convert@master
         with:
           format: k8s-secret
-          input: k8s/.infisical.env
-          output: k8s/secret.yaml
-          name: ${{ inputs.k8s_secret_name || format('{0}-secret', inputs.docker_image) }}
+          input: ${{ inputs.manifests_path }}/.infisical.env
+          output: ${{ inputs.manifests_path }}/secret.yaml
+          name: ${{ inputs.k8s_secret_name || format('{0}-secret', inputs.docker_image || github.event.repository.name) }}
 
       - name: Install Kustomize
-        working-directory: k8s
+        working-directory: /tmp
         run: |
-          curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          command -v kustomize && exit 0
+          curl -sSf "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          sudo install kustomize /usr/local/bin/
 
       - name: Set Docker Image in Kustomize
-        working-directory: k8s
+        working-directory: ${{ inputs.manifests_path }}
+        env:
+          IMAGE: ${{ inputs.image }}
+          OWNER: ${{ secrets.DOCKER_USERNAME }}
+          IMAGE_TAG: ${{ inputs.short_sha && format('sha-{0}', inputs.short_sha) || 'latest' }}
         run: |
-          IMAGE_TAG="${{ inputs.short_sha && format('sha-{0}', inputs.short_sha) || 'latest' }}"
-          kustomize edit set image "${{ secrets.DOCKER_USERNAME }}/${{ inputs.docker_image }}=${{ secrets.DOCKER_USERNAME }}/${{ inputs.docker_image }}:$IMAGE_TAG"
+          [ -f kustomization.yaml ] || [ -f kustomization.yml ] || exit 0
+          image="${IMAGE:-${OWNER:+$OWNER/}$NAME}"
+          kustomize edit set image "$image=$image:$IMAGE_TAG"
 
       - name: Apply Kubernetes Manifests
-        working-directory: k8s
+        working-directory: ${{ inputs.manifests_path }}
+        shell: kube-shell {0}
+        env:
+          PAM_DOMAIN: ${{ vars.INFISICAL_DOMAIN }}
+          INFISICAL_AUTH_METHOD: ${{ inputs.pam_account != '' && 'universal-auth' || '' }}
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_ID: ${{ secrets.PAM_CLIENT_ID }}
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET: ${{ secrets.PAM_CLIENT_SECRET }}
         run: |
-          kustomize build . | kubectl apply -f -
+          if [ -f kustomization.yaml ] || [ -f kustomization.yml ]; then
+            kustomize build . | kubectl apply -f -
+          else
+            kubectl apply -f .
+          fi
