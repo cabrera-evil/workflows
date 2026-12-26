@@ -5,12 +5,12 @@ on:
     inputs:
       environment:
         type: string
-        description: "Deployment environment (e.g. production, preview)"
+        description: "Deployment environment (e.g. production, staging, preview)"
         required: true
       ref:
         type: string
         required: false
-        description: "Commit SHA (defaults to github.sha)"
+        description: "Commit SHA (defaults to the pull request head, else github.sha)"
     outputs:
       deployment_id:
         description: "ID of the registered deployment"
@@ -28,13 +28,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          REF="${{ inputs.ref || github.sha }}"
+          REF="${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}"
 
           DEPLOYMENT_ID=$(gh api repos/${{ github.repository }}/deployments -X POST \
             -F ref="$REF" \
             -F environment="${{ inputs.environment }}" \
             -F auto_merge=false \
-            -F transient_environment=${{ inputs.environment != 'production' }} \
+            -F transient_environment=${{ inputs.environment == 'preview' }} \
             -F production_environment=${{ inputs.environment == 'production' }} \
             --jq '.id')
 

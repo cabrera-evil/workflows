@@ -9,8 +9,12 @@ on:
         default: ""
       production_branches:
         type: string
-        description: "Space-separated branches that deploy to production; others are preview"
+        description: "Space-separated branches that deploy to production"
         default: "master main"
+      staging_branches:
+        type: string
+        description: "Space-separated branches that deploy to staging; other branches and pull requests are preview"
+        default: "develop"
       namespace:
         type: string
         description: "Namespace (default: repository name without its last -suffix)"
@@ -21,7 +25,7 @@ on:
         default: ""
     outputs:
       environment:
-        description: "Deployment environment (e.g. production, preview)"
+        description: "Deployment environment: production, staging or preview"
         value: ${{ jobs.set_environment.outputs.environment }}
       short_sha:
         description: "The short SHA of the deployment"
@@ -48,18 +52,24 @@ jobs:
         env:
           REF: ${{ inputs.ref || github.ref }}
           PRODUCTION_BRANCHES: ${{ inputs.production_branches }}
+          STAGING_BRANCHES: ${{ inputs.staging_branches }}
           NAMESPACE: ${{ inputs.namespace }}
           RELEASE_NAME: ${{ inputs.release_name }}
         run: |
           # Set deployment environment based on branch
+          # A pull request is always preview, even pull_request_target, whose ref is the base branch
           environment=preview
+          for branch in $STAGING_BRANCHES; do
+            [[ "$REF" == "refs/heads/$branch" ]] && environment=staging
+          done
           for branch in $PRODUCTION_BRANCHES; do
             [[ "$REF" == "refs/heads/$branch" ]] && environment=production
           done
+          [[ "${{ github.event_name }}" == pull_request* ]] && environment=preview
           echo "environment=$environment" >> $GITHUB_OUTPUT
 
           # Get short SHA
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "${{ github.event_name }}" == pull_request* ]]; then
             SHORT_SHA=$(echo "${{ github.event.pull_request.head.sha }}" | cut -c1-7)
           else
             SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)

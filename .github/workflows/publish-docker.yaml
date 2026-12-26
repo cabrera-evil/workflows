@@ -92,11 +92,14 @@ jobs:
       - name: Prepare Docker Metadata
         uses: docker/metadata-action@v6.2.0
         id: meta
+        env:
+          DOCKER_METADATA_PR_HEAD_SHA: ${{ github.event_name == 'pull_request' }}
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=latest,enable=${{ endsWith(github.ref, github.event.repository.default_branch) }}
             type=ref,event=branch
+            type=ref,event=pr
             type=sha,value={{ github.sha }}
             type=semver,pattern={{version}}
 
@@ -104,7 +107,8 @@ jobs:
         id: publish
         uses: docker/build-push-action@v7.4.0
         with:
-          context: ${{ inputs.context }}
+          # A pushed pull request image holds the head commit its sha tag names, not the merge commit
+          context: ${{ inputs.context || (inputs.push && github.event_name == 'pull_request' && format('{0}/{1}.git#{2}', github.server_url, github.repository, github.event.pull_request.head.sha)) || '' }}
           file: ${{ inputs.dockerfile }}
           target: ${{ inputs.target }}
           push: ${{ inputs.push }}

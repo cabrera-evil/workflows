@@ -8,7 +8,7 @@ on:
         description: "The short image tag SHA (optional; defaults to latest)"
       environment:
         type: string
-        description: "Deployment environment (e.g. production, preview)"
+        description: "Deployment environment (e.g. production, staging, preview)"
         required: true
       chart:
         type: string

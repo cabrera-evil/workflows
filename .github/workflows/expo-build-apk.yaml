@@ -5,7 +5,7 @@ on:
     inputs:
       environment:
         type: string
-        description: "Deployment environment (e.g. production, preview)"
+        description: "Deployment environment (e.g. production, staging, preview)"
         required: false
         default: production
       runner:

@@ -86,10 +86,26 @@ Every input below is optional; see each workflow's `inputs:` for the full list.
 | Your own chart                         | `deploy-helm.yaml`        | `chart`, `chart_repo_url` (empty for local/OCI), `values_file`          |
 | Exact namespace, other image value     | `deploy-helm.yaml`        | `namespace_suffix: false`, `image_tag_key`, `extra_args`, `timeout`     |
 | Manifests elsewhere, with or without kustomize | `deploy-k8s.yaml` | `manifests_path`, `image`                                               |
-| Other branch or naming conventions     | `set-environment.yaml`    | `production_branches`, `namespace`, `release_name`                      |
+| Other branch or naming conventions     | `set-environment.yaml`    | `production_branches`, `staging_branches`, `namespace`, `release_name`  |
 
 Node workflows are `deps-analysis`, `prisma-migrate`, `deploy-vercel`, `semantic-release`, `publish-npm` and
 `expo-build-apk`. Pushing to `ghcr.io` needs `permissions: packages: write` in the calling job.
+
+## Environments
+
+`set-environment.yaml` picks the environment from the ref and event:
+
+| Run                                   | `environment` | Lifetime           |
+| ------------------------------------- | ------------- | ------------------ |
+| A branch in `production_branches`     | `production`  | long-lived         |
+| A branch in `staging_branches`        | `staging`     | long-lived         |
+| A pull request, or any other branch   | `preview`     | throwaway (canary) |
+
+The name is also the default Infisical environment slug and the `deploy-helm` namespace suffix. To deploy a
+pull request, publish its image first: `publish-docker.yaml` tags it `pr-<number>` and `sha-<head commit>`.
+All pull requests share one `preview` namespace and release, so pass your own `release_name` to keep them apart.
+Use the `pull_request` event: `pull_request_target` builds the base branch. A pushed pull request image is
+built from the head commit, unless you pass your own `context`.
 
 ## Pipeline secrets
 
