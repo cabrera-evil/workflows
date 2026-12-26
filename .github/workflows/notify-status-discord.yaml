@@ -123,7 +123,7 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Notify Discord
-        uses: cabrera-evil/discord-notify-action@v1.0.2
+        uses: cabrera-evil/discord-notify-action@v1.1.0
         with:
           webhook_url: ${{ env.DISCORD_WEBHOOK || secrets.DISCORD_WEBHOOK }}
           title: ${{ steps.meta.outputs.title }}
