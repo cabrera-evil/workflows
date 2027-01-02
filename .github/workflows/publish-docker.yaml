@@ -87,7 +87,8 @@ jobs:
           OWNER: ${{ inputs.registry == '' && secrets.DOCKER_USERNAME || github.repository_owner }}
           LABEL: ${{ inputs.label || github.event.repository.name }}
         run: |
-          echo "name=${IMAGE:-${REGISTRY:+$REGISTRY/}$OWNER/$LABEL}" >> "$GITHUB_OUTPUT"
+          name="${IMAGE:-${REGISTRY:+$REGISTRY/}$OWNER/$LABEL}"
+          echo "name=${name,,}" >> "$GITHUB_OUTPUT" # registry refs must be lowercase
 
       - name: Prepare Docker Metadata
         uses: docker/metadata-action@v6.2.0
@@ -115,6 +116,12 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: ${{ inputs.build_args }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Registry cache is shared by all branches and tags; only non-PR pushes write it.
+          # Every run also writes the GitHub cache, scoped per image, for runs that cannot log in
+          cache-from: |
+            type=registry,ref=${{ steps.image.outputs.name }}:buildcache
+            type=gha,scope=${{ steps.image.outputs.name }}
+          cache-to: |
+            ${{ inputs.push && github.event_name != 'pull_request' && format('type=registry,ref={0}:buildcache,mode=max,ignore-error=true', steps.image.outputs.name) || '' }}
+            type=gha,scope=${{ steps.image.outputs.name }},mode=max,ignore-error=true
           platforms: ${{ inputs.platforms }}
